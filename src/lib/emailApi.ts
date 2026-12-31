@@ -100,12 +100,33 @@ export function computeUpcomingReminders(
   return list.sort((a, b) => a.sendAt.getTime() - b.sendAt.getTime());
 }
 
+export class EmailApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'EmailApiError';
+    this.status = status;
+  }
+}
+
 export async function getEmailServiceStatus(): Promise<EmailServiceStatus> {
   const headers = await getAuthHeaders();
   const res = await fetch('/api/email/status', { headers });
-  const data = await res.json().catch(() => ({}));
+  const contentType = res.headers.get('content-type') || '';
+  const isJson = contentType.includes('application/json');
+  const data = isJson ? await res.json().catch(() => ({})) : {};
+
+  if (res.status === 404 || (!isJson && res.ok)) {
+    throw new EmailApiError(
+      'Esta versión publicada todavía no incluye el servidor de correo. Volvé a publicar la app desde AI Studio para activarlo en este dominio.',
+      404
+    );
+  }
   if (!res.ok) {
-    throw new Error(data.error || 'No se pudo verificar el estado del servicio de correo.');
+    throw new EmailApiError(
+      data.error || `No se pudo verificar el servicio de correo (HTTP ${res.status}).`,
+      res.status
+    );
   }
   return data as EmailServiceStatus;
 }

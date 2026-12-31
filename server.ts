@@ -3,7 +3,6 @@ import express, { type Request, type Response, type NextFunction } from 'express
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { createServer as createViteServer } from 'vite';
 import { z } from 'zod';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -565,16 +564,20 @@ app.post('/api/email/schedule-reminders', verifyFirebaseAuth, async (req: Reques
 });
 
 async function startServer() {
-  const isProd = process.env.NODE_ENV === 'production' && fs.existsSync(path.resolve(__dirname, 'dist'));
+  const distDir = path.resolve(__dirname, 'dist');
+  const distExists = fs.existsSync(distDir);
+  const isProd =
+    distExists &&
+    (process.env.NODE_ENV === 'production' || Boolean(process.env.K_SERVICE));
 
   if (!isProd) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(__dirname, 'dist');
     app.use(express.static(distDir));
     app.get(/.*/, (_req: Request, res: Response) => {
       res.sendFile(path.join(distDir, 'index.html'));

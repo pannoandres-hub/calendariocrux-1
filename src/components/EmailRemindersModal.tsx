@@ -15,6 +15,7 @@ import {
 } from '../types/calendar';
 import {
   computeUpcomingReminders,
+  EmailApiError,
   getEmailServiceStatus,
   scheduleReminderEmails,
   sendInstantReminderEmail,
@@ -41,18 +42,37 @@ export function EmailRemindersModal({
   onToast,
 }: EmailRemindersModalProps) {
   const [status, setStatus] = useState<EmailServiceStatus | null>(null);
+  const [statusError, setStatusError] = useState<{ message: string; isNotPublished: boolean } | null>(null);
   const [loadingStatus, setLoadingStatus] = useState(false);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
+  const checkStatus = () => {
+    setLoadingStatus(true);
+    setStatusError(null);
+    getEmailServiceStatus()
+      .then((res) => {
+        setStatus(res);
+        setStatusError(null);
+      })
+      .catch((err) => {
+        setStatus(null);
+        const isNotPublished = err instanceof EmailApiError && err.status === 404;
+        setStatusError({
+          message:
+            err instanceof Error
+              ? err.message
+              : 'No se pudo conectar con el servidor de correo.',
+          isNotPublished,
+        });
+      })
+      .finally(() => setLoadingStatus(false));
+  };
+
   useEffect(() => {
     if (!isOpen) return;
     setFeedback(null);
-    setLoadingStatus(true);
-    getEmailServiceStatus()
-      .then((res) => setStatus(res))
-      .catch(() => setStatus(null))
-      .finally(() => setLoadingStatus(false));
+    checkStatus();
   }, [isOpen]);
 
   const upcoming = useMemo(() => computeUpcomingReminders(events), [events]);
@@ -164,7 +184,9 @@ export function EmailRemindersModal({
                 ? 'bg-slate-50 border-slate-200 text-slate-500'
                 : status?.configured
                   ? 'bg-emerald-50/80 border-emerald-200 text-emerald-900'
-                  : 'bg-amber-50/80 border-amber-200 text-amber-900'
+                  : statusError
+                    ? 'bg-rose-50/80 border-rose-200 text-rose-900'
+                    : 'bg-amber-50/80 border-amber-200 text-amber-900'
             }`}
           >
             {loadingStatus ? (
@@ -182,13 +204,29 @@ export function EmailRemindersModal({
                   )}
                 </div>
               </div>
+            ) : statusError ? (
+              <div className="space-y-2">
+                <div className="font-semibold">
+                  {statusError.isNotPublished
+                    ? 'Versión publicada desactualizada'
+                    : 'No se pudo verificar la conexión de correo'}
+                </div>
+                <p>{statusError.message}</p>
+                <button
+                  type="button"
+                  onClick={checkStatus}
+                  className="text-xs font-medium underline underline-offset-2 hover:opacity-80"
+                >
+                  Reintentar verificación
+                </button>
+              </div>
             ) : (
               <div className="space-y-1.5">
                 <div className="font-semibold">
                   Falta conectar tu cuenta de Resend
                 </div>
                 <p>
-                  Para activar el envío real, agregá tu clave en <strong>Settings → Secrets</strong> de AI Studio con el nombre <span className="font-mono font-semibold">RESEND_API_KEY</span> (y opcionalmente <span className="font-mono font-semibold">EMAIL_FROM</span> con tu correo verificado).
+                  Para activar el envío real, agregá tu clave en <strong>Settings → Secrets</strong> de AI Studio con el nombre exacto en mayúsculas <span className="font-mono font-semibold">RESEND_API_KEY</span> (y opcionalmente <span className="font-mono font-semibold">EMAIL_FROM</span>). Luego volvé a publicar la app para que tome los cambios en el dominio.
                 </p>
               </div>
             )}
