@@ -1,0 +1,448 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Red de seguridad global (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Primitivas globales y utilidades de identidad
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function hasEmail() {
+      return isVerified() && request.auth.token.email is string && request.auth.token.email.size() > 0;
+    }
+
+    function myEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function emailKey(email) {
+      return email.lower().replace('[^a-z0-9]', '_');
+    }
+
+    function isBootstrapOwner() {
+      return hasEmail() && myEmail() == 'seleccion@casasurhotel.com';
+    }
+
+    function isLegacyCasaSurTransferer() {
+      return hasEmail() && myEmail() == 'pannoandresmario@gmail.com';
+    }
+
+    function calendarPath(calendarId) {
+      return /databases/$(database)/documents/calendars/$(calendarId);
+    }
+
+    function eventPath(calendarId, eventId) {
+      return /databases/$(database)/documents/calendars/$(calendarId)/events/$(eventId);
+    }
+
+    function memberPath(calendarId, memberId) {
+      return /databases/$(database)/documents/calendars/$(calendarId)/members/$(memberId);
+    }
+
+    function myMemberPath(calendarId) {
+      return memberPath(calendarId, emailKey(request.auth.token.email));
+    }
+
+    function isCalendarOwnerData(calData) {
+      return isVerified() && (
+        (hasEmail() && calData.ownerEmail.lower() == myEmail()) ||
+        (calData.ownerId == request.auth.uid && (!('ownerEmail' in calData) || calData.ownerEmail.lower() == myEmail()))
+      );
+    }
+
+    function isCalendarOwner(calendarId) {
+      return isVerified() &&
+        exists(calendarPath(calendarId)) &&
+        isCalendarOwnerData(get(calendarPath(calendarId)).data);
+    }
+
+    function isShareLinkActive(calendarId) {
+      return exists(calendarPath(calendarId)) &&
+        get(calendarPath(calendarId)).data.shareLinkEnabled == true;
+    }
+
+    function isMemberOfCalendarData(calData) {
+      return isCalendarOwnerData(calData) || (
+        hasEmail() &&
+        ('memberEmails' in calData) &&
+        calData.memberEmails.hasAny([myEmail()])
+      );
+    }
+
+    function myRole(calendarId) {
+      return isCalendarOwner(calendarId)
+        ? 'owner'
+        : (hasEmail() && exists(myMemberPath(calendarId))
+            ? get(myMemberPath(calendarId)).data.role
+            : 'none');
+    }
+
+    function isEditorOrOwner(calendarId) {
+      return isCalendarOwner(calendarId) || myRole(calendarId) == 'editor';
+    }
+
+    function isMember(calendarId) {
+      return isCalendarOwner(calendarId) || (hasEmail() && exists(myMemberPath(calendarId)));
+    }
+
+    function canReadCalendar(calendarId) {
+      return isMember(calendarId) || isShareLinkActive(calendarId);
+    }
+
+    function canComment(calendarId) {
+      return myRole(calendarId) in ['owner', 'editor', 'contributor', 'commenter'];
+    }
+
+    function isContributorAssigned(calendarId, evData) {
+      let m = get(myMemberPath(calendarId)).data;
+      return myRole(calendarId) == 'contributor' && (
+        (m.area.size() > 0 && evData.assignedTo.lower() == m.area.lower()) ||
+        (m.displayName.size() > 0 && evData.assignedTo.lower() == m.displayName.lower()) ||
+        (m.area.size() > 0 && evData.mandatorySectors.hasAny([m.area]))
+      );
+    }
+
+    // 3. Validación estricta de entidades (Blueprints)
+    function isValidCalendar(data) {
+      return data.keys().hasAll([
+          'name', 'year', 'color', 'ownerId', 'ownerEmail',
+          'memberEmails', 'shareLinkEnabled', 'seeded',
+          'sectors', 'responsibles', 'eventTypes', 'highSeasonMonths',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'name', 'description', 'title', 'year', 'color', 'ownerId', 'ownerEmail',
+          'memberEmails', 'shareLinkEnabled', 'shareToken', 'seeded',
+          'sectors', 'responsibles', 'eventTypes', 'highSeasonMonths',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 400)) &&
+        (!('title' in data) || (data.title is string && data.title.size() <= 120)) &&
+        (!('shareToken' in data) || (data.shareToken is string && data.shareToken.size() <= 128 && data.shareToken.matches('^[a-zA-Z0-9_\\-]+$'))) &&
+        data.year is int && data.year >= 2024 && data.year <= 2035 &&
+        data.color is string && data.color.size() >= 4 && data.color.size() <= 20 &&
+        data.ownerId is string && isValidId(data.ownerId) &&
+        data.ownerEmail is string && data.ownerEmail.size() >= 3 && data.ownerEmail.size() <= 160 &&
+        data.memberEmails is list && data.memberEmails.size() <= 50 &&
+        (data.memberEmails.size() == 0 || data.memberEmails[0] is string) &&
+        data.shareLinkEnabled is bool &&
+        data.seeded is bool &&
+        data.sectors is list && data.sectors.size() <= 40 &&
+        (data.sectors.size() == 0 || data.sectors[0] is string) &&
+        data.responsibles is list && data.responsibles.size() <= 40 &&
+        (data.responsibles.size() == 0 || data.responsibles[0] is string) &&
+        data.eventTypes is list && data.eventTypes.size() >= 1 && data.eventTypes.size() <= 25 &&
+        (data.eventTypes[0] is map) &&
+        data.highSeasonMonths is list && data.highSeasonMonths.size() <= 12 &&
+        (data.highSeasonMonths.size() == 0 || data.highSeasonMonths[0] is int) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMember(data) {
+      return data.keys().hasAll([
+          'email', 'displayName', 'role', 'area', 'invitedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'email', 'displayName', 'role', 'area', 'invitedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.role in ['owner', 'editor', 'contributor', 'commenter', 'viewer'] &&
+        data.area is string && data.area.size() <= 80 &&
+        data.invitedBy is string && isValidId(data.invitedBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidEvent(data) {
+      return data.keys().hasAll([
+          'title', 'category', 'month', 'dateType', 'startDate', 'endDate',
+          'dateLabel', 'status', 'presenter', 'mandatorySectors', 'openToAllNote',
+          'location', 'duration', 'objectives', 'description', 'assignedTo',
+          'checklist', 'order', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'title', 'category', 'month', 'dateType', 'startDate', 'endDate',
+          'dateLabel', 'status', 'presenter', 'mandatorySectors', 'openToAllNote',
+          'location', 'duration', 'objectives', 'description', 'assignedTo',
+          'checklist', 'reminders', 'order', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 180 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 64 &&
+        data.category.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.month is int && data.month >= 0 && data.month <= 11 &&
+        data.dateType in ['exact', 'range', 'week', 'tbd'] &&
+        data.startDate is string && data.startDate.size() <= 20 &&
+        data.endDate is string && data.endDate.size() <= 20 &&
+        data.dateLabel is string && data.dateLabel.size() <= 120 &&
+        data.status in ['pendiente', 'en_preparacion', 'confirmado', 'realizado'] &&
+        data.presenter is string && data.presenter.size() <= 240 &&
+        data.mandatorySectors is list && data.mandatorySectors.size() <= 15 &&
+        (data.mandatorySectors.size() == 0 || data.mandatorySectors[0] is string) &&
+        data.openToAllNote is bool &&
+        data.location is string && data.location.size() <= 160 &&
+        data.duration is string && data.duration.size() <= 80 &&
+        data.objectives is string && data.objectives.size() <= 1200 &&
+        data.description is string && data.description.size() <= 2400 &&
+        data.assignedTo is string && data.assignedTo.size() <= 120 &&
+        data.checklist is list && data.checklist.size() <= 30 &&
+        (data.checklist.size() == 0 || data.checklist[0] is map) &&
+        (!('reminders' in data) || (
+          data.reminders is list &&
+          data.reminders.size() <= 15 &&
+          (data.reminders.size() == 0 || data.reminders[0] is int)
+        )) &&
+        data.order is int && data.order >= 0 && data.order <= 10000 &&
+        data.createdBy is string && isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidComment(data) {
+      return data.keys().hasAll([
+          'text', 'authorId', 'authorName', 'authorRole', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'text', 'authorId', 'authorName', 'authorRole', 'createdAt'
+        ]) &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 1500 &&
+        data.authorId is string && isValidId(data.authorId) &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 120 &&
+        data.authorRole in ['owner', 'editor', 'contributor', 'commenter', 'viewer'] &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidReminderPref(data) {
+      return data.keys().hasAll([
+          'daysBefore', 'email', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'daysBefore', 'email', 'updatedAt'
+        ]) &&
+        data.daysBefore is list &&
+        data.daysBefore.size() <= 15 &&
+        (data.daysBefore.size() == 0 || data.daysBefore[0] is int) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.updatedAt is timestamp;
+    }
+
+    // 4. Colección: /calendars/{calendarId}
+    match /calendars/{calendarId} {
+      allow get: if isValidId(calendarId) && (
+        ((isBootstrapOwner() || isLegacyCasaSurTransferer()) && calendarId == 'casasur-2027') ||
+        (resource != null && isMemberOfCalendarData(existing())) ||
+        (resource != null && existing().shareLinkEnabled == true)
+      );
+      allow list: if isVerified() && (
+        existing().ownerId == request.auth.uid ||
+        (hasEmail() && existing().ownerEmail.lower() == myEmail()) ||
+        (hasEmail() && ('memberEmails' in existing()) && existing().memberEmails.hasAny([myEmail()]))
+      );
+      allow create: if isVerified() &&
+        isValidId(calendarId) &&
+        isValidCalendar(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().ownerEmail.lower() == myEmail() &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() &&
+        isValidId(calendarId) &&
+        isValidCalendar(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Actualización del propietario actual (incluye reclamo de ownerId si coincide ownerEmail)
+          (
+            isCalendarOwnerData(existing()) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'description', 'title', 'year', 'color',
+              'ownerId', 'ownerEmail',
+              'memberEmails', 'shareLinkEnabled', 'shareToken', 'seeded',
+              'sectors', 'responsibles', 'eventTypes', 'highSeasonMonths',
+              'updatedAt'
+            ])
+          ) ||
+          // Transferencia única de propiedad de CasaSur RRHH por el creador original
+          (
+            calendarId == 'casasur-2027' &&
+            isLegacyCasaSurTransferer() &&
+            incoming().ownerEmail.lower() == 'seleccion@casasurhotel.com' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'ownerEmail', 'memberEmails', 'name', 'description', 'year',
+              'color', 'sectors', 'responsibles', 'eventTypes', 'highSeasonMonths',
+              'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isVerified() &&
+        isValidId(calendarId) &&
+        isCalendarOwnerData(existing());
+
+      // 5. Subcolección: /calendars/{calendarId}/members/{memberId}
+      match /members/{memberId} {
+        allow get: if isValidId(calendarId) && isValidId(memberId) && (
+          isEditorOrOwner(calendarId) ||
+          (hasEmail() && memberId == emailKey(request.auth.token.email))
+        );
+        allow list: if isEditorOrOwner(calendarId);
+        allow create: if isVerified() &&
+          isValidId(calendarId) &&
+          isValidId(memberId) &&
+          isValidMember(incoming()) &&
+          exists(calendarPath(calendarId)) &&
+          incoming().invitedBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          memberId == emailKey(incoming().email) && (
+            isCalendarOwner(calendarId) ||
+            (
+              calendarId == 'casasur-2027' &&
+              isLegacyCasaSurTransferer() &&
+              incoming().email.lower() in ['rrhh@casasurhotel.com', 'rrhh2@casasurhotel.com'] &&
+              incoming().role == 'editor'
+            )
+          );
+        allow update: if isVerified() &&
+          isValidId(calendarId) &&
+          isValidId(memberId) &&
+          isValidMember(incoming()) &&
+          isCalendarOwner(calendarId) &&
+          incoming().email == existing().email &&
+          incoming().invitedBy == existing().invitedBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'role', 'area', 'updatedAt'
+          ]);
+        allow delete: if isVerified() &&
+          isValidId(calendarId) &&
+          isValidId(memberId) &&
+          isCalendarOwner(calendarId);
+      }
+
+      // 6. Subcolección: /calendars/{calendarId}/events/{eventId}
+      match /events/{eventId} {
+        allow get: if isValidId(calendarId) && isValidId(eventId) && canReadCalendar(calendarId);
+        allow list: if canReadCalendar(calendarId);
+        allow create: if isVerified() &&
+          isValidId(calendarId) &&
+          isValidId(eventId) &&
+          isValidEvent(incoming()) &&
+          isEditorOrOwner(calendarId) &&
+          exists(calendarPath(calendarId)) &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isVerified() &&
+          isValidId(calendarId) &&
+          isValidId(eventId) &&
+          isValidEvent(incoming()) &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            (isEditorOrOwner(calendarId) && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'category', 'month', 'dateType', 'startDate', 'endDate',
+              'dateLabel', 'status', 'presenter', 'mandatorySectors', 'openToAllNote',
+              'location', 'duration', 'objectives', 'description', 'assignedTo',
+              'checklist', 'reminders', 'order', 'updatedAt'
+            ])) ||
+            (isContributorAssigned(calendarId, existing()) && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'checklist', 'location', 'objectives', 'description', 'updatedAt'
+            ])) ||
+            (isMember(calendarId) && existing().createdBy == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly([
+              'reminders', 'updatedAt'
+            ]))
+          );
+        allow delete: if isVerified() &&
+          isValidId(calendarId) &&
+          isValidId(eventId) &&
+          isEditorOrOwner(calendarId);
+
+        // 7. Subcolección: /calendars/{calendarId}/events/{eventId}/comments/{commentId}
+        match /comments/{commentId} {
+          allow get: if isValidId(calendarId) && isValidId(eventId) && isValidId(commentId) && canReadCalendar(calendarId);
+          allow list: if canReadCalendar(calendarId);
+          allow create: if isVerified() &&
+            isValidId(calendarId) &&
+            isValidId(eventId) &&
+            isValidId(commentId) &&
+            isValidComment(incoming()) &&
+            canComment(calendarId) &&
+            exists(eventPath(calendarId, eventId)) &&
+            incoming().authorId == request.auth.uid &&
+            incoming().authorRole == myRole(calendarId) &&
+            incoming().createdAt == request.time;
+          allow update: if false;
+          allow delete: if isVerified() &&
+            isValidId(calendarId) &&
+            isValidId(eventId) &&
+            isValidId(commentId) && (
+              isEditorOrOwner(calendarId) ||
+              existing().authorId == request.auth.uid
+            );
+        }
+
+        // 8. Subcolección: /calendars/{calendarId}/events/{eventId}/reminderPrefs/{userId}
+        match /reminderPrefs/{userId} {
+          allow get: if isVerified() &&
+            isValidId(calendarId) &&
+            isValidId(eventId) &&
+            isValidId(userId) &&
+            userId == request.auth.uid &&
+            canReadCalendar(calendarId);
+          allow list: if false;
+          allow create: if hasEmail() &&
+            isValidId(calendarId) &&
+            isValidId(eventId) &&
+            isValidId(userId) &&
+            userId == request.auth.uid &&
+            canReadCalendar(calendarId) &&
+            exists(eventPath(calendarId, eventId)) &&
+            isValidReminderPref(incoming()) &&
+            incoming().email.lower() == myEmail() &&
+            incoming().updatedAt == request.time;
+          allow update: if hasEmail() &&
+            isValidId(calendarId) &&
+            isValidId(eventId) &&
+            isValidId(userId) &&
+            userId == request.auth.uid &&
+            canReadCalendar(calendarId) &&
+            isValidReminderPref(incoming()) &&
+            incoming().email.lower() == myEmail() &&
+            incoming().updatedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'daysBefore', 'email', 'updatedAt'
+            ]);
+          allow delete: if isVerified() &&
+            isValidId(calendarId) &&
+            isValidId(eventId) &&
+            isValidId(userId) &&
+            userId == request.auth.uid &&
+            canReadCalendar(calendarId);
+        }
+      }
+    }
+  }
+}

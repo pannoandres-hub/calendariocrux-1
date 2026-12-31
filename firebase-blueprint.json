@@ -1,0 +1,155 @@
+{
+  "entities": {
+    "CalendarWorkspace": {
+      "title": "CalendarWorkspace",
+      "description": "Calendario individual o compartido en Calendario Crux con sectores, responsables y tipos de evento personalizables.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 400 },
+        "year": { "type": "integer" },
+        "color": { "type": "string", "maxLength": 20 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerEmail": { "type": "string", "format": "email", "maxLength": 160 },
+        "memberEmails": { "type": "array" },
+        "shareLinkEnabled": { "type": "boolean" },
+        "seeded": { "type": "boolean" },
+        "sectors": { "type": "array" },
+        "responsibles": { "type": "array" },
+        "eventTypes": { "type": "array" },
+        "highSeasonMonths": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "name",
+        "year",
+        "color",
+        "ownerId",
+        "ownerEmail",
+        "memberEmails",
+        "shareLinkEnabled",
+        "seeded",
+        "sectors",
+        "responsibles",
+        "eventTypes",
+        "highSeasonMonths",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CalendarMember": {
+      "title": "CalendarMember",
+      "description": "Miembro invitado a un calendario específico con rol RBAC y sector asignado.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["owner", "editor", "contributor", "commenter", "viewer"] },
+        "area": { "type": "string", "maxLength": 80 },
+        "invitedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "displayName", "role", "area", "invitedBy", "createdAt", "updatedAt"]
+    },
+    "CalendarEvent": {
+      "title": "CalendarEvent",
+      "description": "Evento o actividad perteneciente a un calendario específico en Calendario Crux.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "month": { "type": "integer" },
+        "dateType": { "type": "string", "enum": ["exact", "range", "week", "tbd"] },
+        "startDate": { "type": "string", "maxLength": 20 },
+        "endDate": { "type": "string", "maxLength": 20 },
+        "dateLabel": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["pendiente", "en_preparacion", "confirmado", "realizado"] },
+        "presenter": { "type": "string", "maxLength": 240 },
+        "mandatorySectors": { "type": "array" },
+        "openToAllNote": { "type": "boolean" },
+        "location": { "type": "string", "maxLength": 160 },
+        "duration": { "type": "string", "maxLength": 80 },
+        "objectives": { "type": "string", "maxLength": 1200 },
+        "description": { "type": "string", "maxLength": 2400 },
+        "assignedTo": { "type": "string", "maxLength": 120 },
+        "checklist": { "type": "array" },
+        "reminders": { "type": "array" },
+        "order": { "type": "integer" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "title",
+        "category",
+        "month",
+        "dateType",
+        "startDate",
+        "endDate",
+        "dateLabel",
+        "status",
+        "presenter",
+        "mandatorySectors",
+        "openToAllNote",
+        "location",
+        "duration",
+        "objectives",
+        "description",
+        "assignedTo",
+        "checklist",
+        "order",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "EventComment": {
+      "title": "EventComment",
+      "description": "Comentario colaborativo en tiempo real asociado a un evento.",
+      "type": "object",
+      "properties": {
+        "text": { "type": "string", "minLength": 1, "maxLength": 1500 },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "authorRole": { "type": "string", "enum": ["owner", "editor", "contributor", "commenter", "viewer"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["text", "authorId", "authorName", "authorRole", "createdAt"]
+    },
+    "EventReminderPref": {
+      "title": "EventReminderPref",
+      "description": "Preferencia personal de recordatorios por correo para un evento específico (aislada por usuario).",
+      "type": "object",
+      "properties": {
+        "daysBefore": { "type": "array" },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["daysBefore", "email", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/calendars/{calendarId}": {
+      "schema": { "$ref": "CalendarWorkspace" },
+      "description": "Calendarios privados y compartidos por usuario."
+    },
+    "/calendars/{calendarId}/members/{memberId}": {
+      "schema": { "$ref": "CalendarMember" },
+      "description": "Miembros autorizados con rol RBAC por calendario."
+    },
+    "/calendars/{calendarId}/events/{eventId}": {
+      "schema": { "$ref": "CalendarEvent" },
+      "description": "Actividades y eventos dentro de cada calendario."
+    },
+    "/calendars/{calendarId}/events/{eventId}/comments/{commentId}": {
+      "schema": { "$ref": "EventComment" },
+      "description": "Comentarios en tiempo real dentro de cada evento."
+    },
+    "/calendars/{calendarId}/events/{eventId}/reminderPrefs/{userId}": {
+      "schema": { "$ref": "EventReminderPref" },
+      "description": "Preferencias personales de recordatorios por correo aisladas por UID."
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "CasaSur Hotel · Calendario RRHH 2027",
+  "description": "Plataforma colaborativa para gestionar el Calendario Anual de RRHH 2027 de CasaSur Hotel con vistas de calendario, tablero y lista, checklists, comentarios y permisos RBAC.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
