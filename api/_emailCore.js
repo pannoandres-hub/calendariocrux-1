@@ -1,36 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { IncomingMessage, ServerResponse } from 'node:http';
 import { z } from 'zod';
 
-interface FirebaseAppletConfig {
-  projectId: string;
-  apiKey: string;
-  firestoreDatabaseId: string;
-}
+let cachedFirebaseConfig = null;
 
-interface AuthenticatedUser {
-  uid: string;
-  email: string;
-  displayName: string;
-  idToken: string;
-}
-
-interface FirestoreValue {
-  stringValue?: string;
-  arrayValue?: { values?: FirestoreValue[] };
-}
-
-interface FirestoreDoc {
-  fields?: Record<string, FirestoreValue>;
-}
-
-type NodeReq = IncomingMessage & { body?: unknown };
-type NodeRes = ServerResponse;
-
-let cachedFirebaseConfig: FirebaseAppletConfig | null = null;
-
-function getFirebaseConfig(): FirebaseAppletConfig {
+function getFirebaseConfig() {
   if (cachedFirebaseConfig) return cachedFirebaseConfig;
 
   const envProjectId = process.env.FIREBASE_PROJECT_ID?.trim();
@@ -48,10 +22,11 @@ function getFirebaseConfig(): FirebaseAppletConfig {
   const candidatePaths = [
     path.resolve(process.cwd(), 'firebase-applet-config.json'),
     path.resolve(process.cwd(), '..', 'firebase-applet-config.json'),
+    path.resolve(import.meta.dirname, '..', 'firebase-applet-config.json'),
   ];
   for (const p of candidatePaths) {
     if (fs.existsSync(p)) {
-      cachedFirebaseConfig = JSON.parse(fs.readFileSync(p, 'utf8')) as FirebaseAppletConfig;
+      cachedFirebaseConfig = JSON.parse(fs.readFileSync(p, 'utf8'));
       return cachedFirebaseConfig;
     }
   }
@@ -63,7 +38,7 @@ const ID_REGEX = /^[a-zA-Z0-9_-]{1,128}$/;
 const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
-export function sendJson(res: NodeRes, statusCode: number, data: unknown): void {
+export function sendJson(res, statusCode, data) {
   if (res.writableEnded) return;
   res.statusCode = statusCode;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -71,7 +46,7 @@ export function sendJson(res: NodeRes, statusCode: number, data: unknown): void 
   res.end(JSON.stringify(data));
 }
 
-async function readJsonBody(req: NodeReq): Promise<unknown> {
+async function readJsonBody(req) {
   if (req.body !== undefined) {
     if (typeof req.body === 'string') {
       return JSON.parse(req.body || '{}');
@@ -79,7 +54,7 @@ async function readJsonBody(req: NodeReq): Promise<unknown> {
     return req.body;
   }
 
-  const chunks: Buffer[] = [];
+  const chunks = [];
   let totalBytes = 0;
   for await (const chunk of req) {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
@@ -94,7 +69,7 @@ async function readJsonBody(req: NodeReq): Promise<unknown> {
   return JSON.parse(raw);
 }
 
-function escapeHtml(input: string): string {
+function escapeHtml(input) {
   return String(input ?? '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
@@ -103,29 +78,29 @@ function escapeHtml(input: string): string {
     .replace(/'/g, '&#39;');
 }
 
-function emailKey(email: string): string {
+function emailKey(email) {
   return email.toLowerCase().replace(/[^a-z0-9]/g, '_');
 }
 
-function formatReminderLabel(days: number): string {
+function formatReminderLabel(days) {
   if (days === 0) return 'El mismo día';
   if (days === 1) return '1 día antes';
   if (days === 30) return '1 mes antes';
   return `${days} días antes`;
 }
 
-function isResendConfigured(): boolean {
+function isResendConfigured() {
   const key = process.env.RESEND_API_KEY?.trim() || '';
   return key.length > 0 && !key.includes('YOUR_RESEND_API_KEY');
 }
 
-function getFromAddress(): string {
+function getFromAddress() {
   const raw = process.env.EMAIL_FROM?.trim();
   if (raw && !raw.includes('MY_')) return raw;
   return 'Calendario Crux <onboarding@resend.dev>';
 }
 
-function getSafeAppUrl(): string | null {
+function getSafeAppUrl() {
   const raw = process.env.APP_URL?.trim();
   if (!raw || raw.includes('MY_APP_URL')) return null;
   try {
@@ -139,10 +114,7 @@ function getSafeAppUrl(): string | null {
   }
 }
 
-async function authenticateRequest(
-  req: NodeReq,
-  res: NodeRes
-): Promise<AuthenticatedUser | null> {
+async function authenticateRequest(req, res) {
   const rawHeader = req.headers.authorization;
   const header = Array.isArray(rawHeader) ? rawHeader[0] || '' : rawHeader || '';
   if (!header.startsWith('Bearer ')) {
@@ -155,7 +127,7 @@ async function authenticateRequest(
     return null;
   }
 
-  let firebaseConfig: FirebaseAppletConfig;
+  let firebaseConfig;
   try {
     firebaseConfig = getFirebaseConfig();
   } catch {
@@ -178,15 +150,8 @@ async function authenticateRequest(
       return null;
     }
 
-    const data = (await lookupRes.json()) as {
-      users?: Array<{
-        localId?: string;
-        email?: string;
-        emailVerified?: boolean;
-        displayName?: string;
-      }>;
-    };
-    const user = data.users?.[0];
+    const data = await lookupRes.json();
+    const user = data?.users?.[0];
     if (!user?.localId || !user?.email || user.emailVerified !== true) {
       sendJson(res, 403, { error: 'Se requiere una cuenta de Google con correo verificado.' });
       return null;
@@ -204,10 +169,7 @@ async function authenticateRequest(
   }
 }
 
-async function fetchAuthorizedCalendarRecipients(
-  calendarId: string,
-  user: AuthenticatedUser
-): Promise<{ recipients: string[]; canSendAll: boolean }> {
+async function fetchAuthorizedCalendarRecipients(calendarId, user) {
   const firebaseConfig = getFirebaseConfig();
   const baseUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseConfig.projectId)}/databases/${encodeURIComponent(firebaseConfig.firestoreDatabaseId)}/documents/calendars/${encodeURIComponent(calendarId)}`;
 
@@ -219,8 +181,8 @@ async function fetchAuthorizedCalendarRecipients(
     return { recipients: [], canSendAll: false };
   }
 
-  const calDoc = (await calRes.json()) as FirestoreDoc;
-  const fields = calDoc.fields || {};
+  const calDoc = await calRes.json();
+  const fields = calDoc?.fields || {};
   const ownerId = fields.ownerId?.stringValue || '';
   const ownerEmail = (fields.ownerEmail?.stringValue || '').toLowerCase();
   const memberEmailsRaw =
@@ -237,8 +199,8 @@ async function fetchAuthorizedCalendarRecipients(
       { headers: { Authorization: `Bearer ${user.idToken}` } }
     );
     if (memberRes.ok) {
-      const mDoc = (await memberRes.json()) as FirestoreDoc;
-      isEditor = mDoc.fields?.role?.stringValue === 'editor';
+      const mDoc = await memberRes.json();
+      isEditor = mDoc?.fields?.role?.stringValue === 'editor';
     }
   }
 
@@ -292,13 +254,7 @@ const scheduleSchema = z.object({
     .max(20),
 });
 
-function buildReminderEmailContent(params: {
-  calendarName: string;
-  event: z.infer<typeof eventReminderSchema>;
-  daysBefore?: number;
-  isTest?: boolean;
-}): { subject: string; html: string; text: string } {
-  const { calendarName, event, daysBefore, isTest } = params;
+function buildReminderEmailContent({ calendarName, event, daysBefore, isTest }) {
   const appUrl = getSafeAppUrl();
   const timingLabel = isTest
     ? 'Recordatorio de prueba'
@@ -310,7 +266,7 @@ function buildReminderEmailContent(params: {
     ? `[Prueba] ${event.title} — ${calendarName}`
     : `${timingLabel}: ${event.title} — ${calendarName}`;
 
-  const rows: Array<[string, string]> = [
+  const rows = [
     ['Fecha', event.dateLabel || event.startDate || 'A definir'],
     ['Tipo', event.typeName],
     ['Estado', event.statusLabel],
@@ -385,13 +341,7 @@ function buildReminderEmailContent(params: {
   return { subject, html, text: textLines.join('\n') };
 }
 
-async function sendViaResend(payload: {
-  to: string[];
-  subject: string;
-  html: string;
-  text: string;
-  scheduledAt?: string;
-}): Promise<{ id?: string; error?: string; status: number }> {
+async function sendViaResend({ to, subject, html, text, scheduledAt }) {
   const apiKey = process.env.RESEND_API_KEY?.trim();
   if (!apiKey || apiKey.includes('YOUR_RESEND_API_KEY')) {
     return {
@@ -400,15 +350,15 @@ async function sendViaResend(payload: {
     };
   }
 
-  const body: Record<string, unknown> = {
+  const body = {
     from: getFromAddress(),
-    to: payload.to,
-    subject: payload.subject,
-    html: payload.html,
-    text: payload.text,
+    to,
+    subject,
+    html,
+    text,
   };
-  if (payload.scheduledAt) {
-    body.scheduledAt = payload.scheduledAt;
+  if (scheduledAt) {
+    body.scheduledAt = scheduledAt;
   }
 
   const res = await fetch('https://api.resend.com/emails', {
@@ -423,7 +373,7 @@ async function sendViaResend(payload: {
   if (!res.ok) {
     let errDetail = 'No se pudo enviar el correo a través de Resend.';
     try {
-      const parsed = (await res.json()) as { message?: string };
+      const parsed = await res.json();
       if (parsed?.message) {
         errDetail = String(parsed.message).slice(0, 220);
       }
@@ -433,11 +383,11 @@ async function sendViaResend(payload: {
     return { status: res.status >= 400 && res.status < 600 ? res.status : 502, error: errDetail };
   }
 
-  const okData = (await res.json()) as { id?: string };
-  return { status: 200, id: okData.id };
+  const okData = await res.json();
+  return { status: 200, id: okData?.id };
 }
 
-function computeScheduledAtIso(startDateStr: string, daysBefore: number): Date {
+function computeScheduledAtIso(startDateStr, daysBefore) {
   const [y, m, d] = startDateStr.split('-').map(Number);
   // 09:00 AM Argentina (UTC-3) = 12:00:00 UTC
   const eventUtc = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
@@ -445,7 +395,7 @@ function computeScheduledAtIso(startDateStr: string, daysBefore: number): Date {
   return eventUtc;
 }
 
-export async function handleEmailStatus(req: NodeReq, res: NodeRes): Promise<void> {
+export async function handleEmailStatus(req, res) {
   if (req.method !== 'GET') {
     res.setHeader('Allow', 'GET');
     sendJson(res, 405, { error: 'Método no permitido.' });
@@ -465,7 +415,7 @@ export async function handleEmailStatus(req: NodeReq, res: NodeRes): Promise<voi
   });
 }
 
-export async function handleSendReminder(req: NodeReq, res: NodeRes): Promise<void> {
+export async function handleSendReminder(req, res) {
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'POST');
     sendJson(res, 405, { error: 'Método no permitido.' });
@@ -482,7 +432,7 @@ export async function handleSendReminder(req: NodeReq, res: NodeRes): Promise<vo
     return;
   }
 
-  let body: unknown;
+  let body;
   try {
     body = await readJsonBody(req);
   } catch (err) {
@@ -540,7 +490,7 @@ export async function handleSendReminder(req: NodeReq, res: NodeRes): Promise<vo
   });
 }
 
-export async function handleScheduleReminders(req: NodeReq, res: NodeRes): Promise<void> {
+export async function handleScheduleReminders(req, res) {
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'POST');
     sendJson(res, 405, { error: 'Método no permitido.' });
@@ -557,7 +507,7 @@ export async function handleScheduleReminders(req: NodeReq, res: NodeRes): Promi
     return;
   }
 
-  let body: unknown;
+  let body;
   try {
     body = await readJsonBody(req);
   } catch (err) {
@@ -595,7 +545,7 @@ export async function handleScheduleReminders(req: NodeReq, res: NodeRes): Promi
   let scheduled = 0;
   let skippedPast = 0;
   let skippedTooFar = 0;
-  const errors: string[] = [];
+  const errors = [];
 
   for (const item of items) {
     const target = computeScheduledAtIso(item.event.startDate, item.daysBefore);
